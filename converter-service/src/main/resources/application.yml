@@ -1,0 +1,24 @@
+server:
+  port: 8080
+
+converter:
+  pdf2epub:
+    execution-mode: DOCKER
+    docker-image: dodeeric/pdf2epubex:latest
+    docker-extra-args: []
+    respond-to-reflow-prompt: false
+  defaults:
+    image-format: JPG
+    dpi: 150
+    show-pdf-info: false
+
+logging:
+  level:
+    root: INFO
+    com.example.converter: INFO
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
