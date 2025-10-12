@@ -19,7 +19,9 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -48,18 +50,21 @@ public class ConversionJobService {
     private final int maxConcurrent;
     private final long pollIntervalMillis;
     private final AtomicInteger activeWorkers = new AtomicInteger();
+    private final TransactionTemplate transactionTemplate;
 
     public ConversionJobService(ConversionJobRepository jobRepository,
                                 ConversionTaskRepository taskRepository,
                                 ConversionJobLogRepository logRepository,
                                 Pdf2EpubExSettings settings,
-                                ConverterProperties properties) {
+                                ConverterProperties properties,
+                                PlatformTransactionManager transactionManager) {
         this.jobRepository = jobRepository;
         this.taskRepository = taskRepository;
         this.logRepository = logRepository;
         this.settings = settings;
         this.maxConcurrent = Math.max(1, properties.getWorker().getMaxConcurrent());
         this.pollIntervalMillis = Math.max(500L, properties.getWorker().getPollIntervalMillis());
+        this.transactionTemplate = new TransactionTemplate(transactionManager);
         this.workerPool = Executors.newFixedThreadPool(this.maxConcurrent, runnable -> {
             Thread thread = new Thread(runnable);
             thread.setName("conversion-worker-" + thread.getId());
@@ -185,31 +190,32 @@ public class ConversionJobService {
         }
     }
 
-    @Transactional
     protected Optional<TaskWorkItem> claimNextTask() {
-        List<ConversionTaskEntity> queued = taskRepository.findQueuedTasks(
-                ConversionStatus.PENDING,
-                Set.of(ConversionStatus.PENDING, ConversionStatus.RUNNING),
-                PageRequest.of(0, maxConcurrent));
-        Instant now = Instant.now();
-        for (ConversionTaskEntity candidate : queued) {
-            int updated = taskRepository.transitionTo(candidate.getId(), ConversionStatus.PENDING, ConversionStatus.RUNNING, now);
-            if (updated == 1) {
-                ConversionJobEntity job = jobRepository.findById(candidate.getJob().getId())
-                        .orElseThrow(() -> new IllegalStateException("Job not found for task " + candidate.getId()));
-                jobRepository.markRunning(job.getId(), ConversionStatus.RUNNING, now);
-                appendLog(job, now, "Task " + candidate.getPdfPath() + " started");
-                return Optional.of(new TaskWorkItem(
-                        candidate.getId(),
-                        job.getId(),
-                        candidate.getPdfPath(),
-                        candidate.getOutputDirectory(),
-                        candidate.getOutputFileName(),
-                        job.toOptions()
-                ));
+        return transactionTemplate.execute(status -> {
+            List<ConversionTaskEntity> queued = taskRepository.findQueuedTasks(
+                    ConversionStatus.PENDING,
+                    Set.of(ConversionStatus.PENDING, ConversionStatus.RUNNING),
+                    PageRequest.of(0, maxConcurrent));
+            Instant now = Instant.now();
+            for (ConversionTaskEntity candidate : queued) {
+                int updated = taskRepository.transitionTo(candidate.getId(), ConversionStatus.PENDING, ConversionStatus.RUNNING, now);
+                if (updated == 1) {
+                    ConversionJobEntity job = jobRepository.findById(candidate.getJob().getId())
+                            .orElseThrow(() -> new IllegalStateException("Job not found for task " + candidate.getId()));
+                    jobRepository.markRunning(job.getId(), ConversionStatus.RUNNING, now);
+                    appendLog(job, now, "Task " + candidate.getPdfPath() + " started");
+                    return Optional.of(new TaskWorkItem(
+                            candidate.getId(),
+                            job.getId(),
+                            candidate.getPdfPath(),
+                            candidate.getOutputDirectory(),
+                            candidate.getOutputFileName(),
+                            job.toOptions()
+                    ));
+                }
             }
-        }
-        return Optional.empty();
+            return Optional.<TaskWorkItem>empty();
+        });
     }
 
     private void processTask(TaskWorkItem workItem) {
@@ -251,36 +257,38 @@ public class ConversionJobService {
         }
     }
 
-    @Transactional
     protected void onTaskSucceeded(TaskWorkItem item, Path producedFile, Instant finishedAt) {
-        taskRepository.complete(item.taskId(), ConversionStatus.SUCCEEDED, finishedAt, producedFile.toString(), null);
-        ConversionJobEntity job = jobRepository.findById(item.jobId())
-                .orElseThrow(() -> new IllegalStateException("Job not found: " + item.jobId()));
-        job.incrementCompletedTasks();
-        if (job.getCompletedTasks() >= job.getTotalTasks()) {
-            job.setStatus(ConversionStatus.SUCCEEDED);
-            job.setFinishedAt(finishedAt);
-            appendLog(job, finishedAt, "Job completed successfully");
-        }
-        jobRepository.save(job);
+        transactionTemplate.executeWithoutResult(status -> {
+            taskRepository.complete(item.taskId(), ConversionStatus.SUCCEEDED, finishedAt, producedFile.toString(), null);
+            ConversionJobEntity job = jobRepository.findById(item.jobId())
+                    .orElseThrow(() -> new IllegalStateException("Job not found: " + item.jobId()));
+            job.incrementCompletedTasks();
+            if (job.getCompletedTasks() >= job.getTotalTasks()) {
+                job.setStatus(ConversionStatus.SUCCEEDED);
+                job.setFinishedAt(finishedAt);
+                logRepository.save(new ConversionJobLogEntity(job, finishedAt, "Job completed successfully"));
+            }
+            jobRepository.save(job);
+        });
     }
 
-    @Transactional
     protected void onTaskFailed(TaskWorkItem item, Exception ex) {
-        Instant now = Instant.now();
-        String message = ex.getMessage();
-        if (ex.getCause() != null) {
-            message = message + ": " + ex.getCause().getMessage();
-        }
-        taskRepository.complete(item.taskId(), ConversionStatus.FAILED, now, null, message);
-        ConversionJobEntity job = jobRepository.findById(item.jobId())
-                .orElseThrow(() -> new IllegalStateException("Job not found: " + item.jobId()));
-        job.setStatus(ConversionStatus.FAILED);
-        job.setFinishedAt(now);
-        job.setError(message);
-        jobRepository.save(job);
-        taskRepository.markPendingTasks(item.jobId(), ConversionStatus.FAILED, "Cancelled because job failed", now);
-        appendLog(job, now, "Job failed: " + message);
+        transactionTemplate.executeWithoutResult(status -> {
+            Instant now = Instant.now();
+            String message = ex.getMessage();
+            if (ex.getCause() != null) {
+                message = message + ": " + ex.getCause().getMessage();
+            }
+            taskRepository.complete(item.taskId(), ConversionStatus.FAILED, now, null, message);
+            ConversionJobEntity job = jobRepository.findById(item.jobId())
+                    .orElseThrow(() -> new IllegalStateException("Job not found: " + item.jobId()));
+            job.setStatus(ConversionStatus.FAILED);
+            job.setFinishedAt(now);
+            job.setError(message);
+            jobRepository.save(job);
+            taskRepository.markPendingTasks(item.jobId(), ConversionStatus.FAILED, "Cancelled because job failed", now);
+            logRepository.save(new ConversionJobLogEntity(job, now, "Job failed: " + message));
+        });
     }
 
     private ConversionJobView toView(ConversionJobEntity job,
@@ -317,13 +325,13 @@ public class ConversionJobService {
         );
     }
 
-    @Transactional
     protected void appendLog(UUID jobId, String message) {
-        ConversionJobEntity job = jobRepository.getReferenceById(jobId);
-        logRepository.save(new ConversionJobLogEntity(job, Instant.now(), message));
+        transactionTemplate.executeWithoutResult(status -> {
+            ConversionJobEntity job = jobRepository.getReferenceById(jobId);
+            logRepository.save(new ConversionJobLogEntity(job, Instant.now(), message));
+        });
     }
 
-    @Transactional
     protected void appendLog(ConversionJobEntity job, Instant timestamp, String message) {
         logRepository.save(new ConversionJobLogEntity(job, timestamp, message));
     }
