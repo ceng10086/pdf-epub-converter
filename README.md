@@ -1,62 +1,72 @@
 # PDF to EPUB Converter
 
-A Java-based toolkit that wraps the open source **pdf2epubEX** workflow to transform PDF documents into fixed-layout EPUB 3 books. The project offers both a command-line interface and a Spring Boot service so the converter can run as a standalone tool or as part of a distributed task system.
+A complete Java 21 toolchain for turning PDF documents into fixed-layout EPUB 3 books. The project wraps an embedded copy of the original **pdf2epubEX** shell workflow inside:
 
-## Modules
+- `converter-core` – shared conversion engine, Docker invocation logic, and detailed result tracking.
+- `converter-cli` – Picocli-based command-line client for local or batch conversions.
+- `converter-service` – Spring Boot REST service with an asynchronous job queue, persistent status, and live logs.
 
-- `converter-core` – shared conversion logic that launches the original `pdf2epubEX` script (local or Docker) and keeps detailed logs.
-- `converter-cli` – Picocli command-line tool for single or batch conversions.
-- `converter-service` – REST service exposing asynchronous conversion jobs with live log streaming.
-
-## Prerequisites
+## Requirements
 
 - Java 21
 - Maven 3.9+
-- Docker (required when running in the default `DOCKER` execution mode)
+- Docker Desktop (needed for the default Docker execution mode)
+- Optional: MySQL 8.x if you want to persist conversion jobs (H2 in-memory profile is used by default for development/testing).
 
-The converter reuses the `pdf2epubEX` script from the bundled repository. The Docker image published by `dodeeric/pdf2epubex` already contains that script together with all native dependencies (`pdf2htmlEX`, `poppler`, etc.), so no custom compilation is necessary.
+## Build the pdf2epub Docker Image
 
-## Build
+The project no longer depends on an external pdf2epubEX image. A reproducible image is maintained under `docker/pdf2epub` and bundles the upstream script plus the required native packages.
+
+```powershell
+docker build -t pdf-epub-converter/pdf2epub:local `
+  c:/Users/admin/Downloads/demo/pdf-epub-converter/docker/pdf2epub
+```
+
+The default configuration in both the CLI and the service references this image tag (`pdf-epub-converter/pdf2epub:local`). Rebuild whenever the script or Dockerfile changes.
+
+## Build & Test with Maven
 
 ```powershell
 mvn clean install
 ```
 
-This command builds all modules and assembles the CLI fat jar under `converter-cli/target/converter-cli-1.0.0-SNAPSHOT-jar-with-dependencies.jar`.
+This command runs unit tests, assembles the CLI “fat” JAR at `converter-cli/target/converter-cli-1.0.0-SNAPSHOT-jar-with-dependencies.jar`, and builds the Spring Boot service JAR.
+
+To run service tests only:
+
+```powershell
+mvn -pl converter-service test
+```
 
 ## Command-Line Usage
 
+Convert one or more PDFs while keeping the generated EPUB files separate from the samples:
+
 ```powershell
 java -jar converter-cli/target/converter-cli-1.0.0-SNAPSHOT-jar-with-dependencies.jar `
-  --mode DOCKER `
-  --docker-image dodeeric/pdf2epubex:latest `
-  --image-format JPG `
-  --dpi 150 `
+  --output-dir test-pdf/output `
+  --output-name test-pdf-1-new.epub `
   test-pdf/test-pdf-1.pdf
 ```
 
 Key options:
 
-- `--mode` – `DOCKER` (default) or `LOCAL` when you have a native `pdf2epubEX` binary.
-- `--docker-image` / `--docker-extra-arg` – override Docker settings.
-- `--output-dir`, `--output-name` – control generated EPUB filenames.
-- Metadata overrides (`--title`, `--author`, `--language`, etc.) map directly to the original script prompts.
+- `--mode` – `DOCKER` (default) or `LOCAL` when pointing at a native pdf2epubEX executable.
+- `--docker-image`, `--docker-extra-arg` – override image name or provide extra `docker run` flags.
+- `--output-dir`, `--output-name` – move/rename generated EPUBs after conversion. Useful when source directories already contain old results.
+- Metadata overrides (`--title`, `--author`, `--language`, `--isbn`, `--subject`, etc.) are piped to the legacy shell script prompts.
 
-Multiple PDF paths can be passed to convert in batch.
-
-### Windows Path Notes
-
-When Docker Desktop is installed, bind mounts like `C:\work\books:/temp` are supported. The CLI handles normalized Windows paths automatically, so just supply the standard Windows path to the PDF.
+The CLI normalizes Windows paths before mounting them into the container, so standard PowerShell paths work out of the box.
 
 ## REST Service
 
-Start the service:
+Start the service with Spring Boot:
 
 ```powershell
 mvn -pl converter-service spring-boot:run
 ```
 
-Submit a job:
+Submit a conversion job:
 
 ```http
 POST http://localhost:8080/api/jobs
@@ -65,39 +75,49 @@ Content-Type: application/json
 {
   "files": [
     {
-      "pdfPath": "C:/Users/admin/Downloads/demo/pdf-epub-converter/test-pdf/test-pdf-1.pdf"
+      "pdfPath": "C:/Users/admin/Downloads/demo/pdf-epub-converter/test-pdf/test-pdf-1.pdf",
+      "outputDirectory": "C:/Users/admin/Downloads/demo/pdf-epub-converter/test-pdf/output",
+      "outputFileName": "test-pdf-1-from-api.epub"
     }
   ],
   "options": {
     "imageFormat": "JPG",
-    "dpi": 150
+    "dpi": 150,
+    "showPdfInfo": false
   }
 }
 ```
 
-Retrieve status (includes live logs and outputs):
+Retrieve status, progress, logs, and generated file paths:
 
 ```http
 GET http://localhost:8080/api/jobs/{jobId}
 ```
 
-Configuration defaults live in `converter-service/src/main/resources/application.yml`. Adjust execution mode, Docker image, or default conversion options there.
+### Persistence & Worker configuration
 
-## Logging & Progress
+- Conversion jobs, tasks, and logs are stored through Spring Data JPA entities.
+- By default the service boots with an in-memory H2 database (`jdbc:h2:mem:converter`) while exposing a MySQL-compatible schema. Override via the `CONVERTER_DB_URL`, `CONVERTER_DB_USERNAME`, `CONVERTER_DB_PASSWORD`, and `CONVERTER_DB_DRIVER` environment variables to switch to MySQL.
+- Worker pool settings (`converter.worker.max-concurrent`, `converter.worker.poll-interval-millis`) control parallel conversions and polling cadence. They default to a safe value based on CPU cores.
 
-All converter output is captured and stored alongside each job, mirroring the verbose console messages from the original script. The REST API returns these logs, making it easy to monitor long-running conversions.
+## Demo Conversion Using Provided PDFs
 
-## Testing with Sample PDFs
+After building the Docker image and Maven artifacts, the following commands were used to validate the pipeline:
 
 ```powershell
-java -jar .\converter-cli\target\converter-cli-1.0.0-SNAPSHOT-jar-with-dependencies.jar `
-  --mode DOCKER `
-  .\test-pdf\test-pdf-1.pdf `
-  .\test-pdf\test-pdf-2.pdf
+java -jar converter-cli/target/converter-cli-1.0.0-SNAPSHOT-jar-with-dependencies.jar `
+  --output-dir test-pdf/output `
+  --output-name test-pdf-1-new.epub `
+  test-pdf/test-pdf-1.pdf
+
+java -jar converter-cli/target/converter-cli-1.0.0-SNAPSHOT-jar-with-dependencies.jar `
+  --output-dir test-pdf/output `
+  --output-name test-pdf-2-new.epub `
+  test-pdf/test-pdf-2.pdf
 ```
 
-After completion, corresponding EPUB files appear next to the input PDFs (or in the directory specified via `--output-dir`).
+Both commands completed successfully using the self-built `pdf-epub-converter/pdf2epub:local` Docker image, producing fresh EPUB files under `test-pdf/output/`.
 
 ## Acknowledgements
 
-The conversion workflow is powered by the upstream [pdf2epubEX](https://github.com/dodeeric/pdf2epubEX) project, which builds on `pdf2htmlEX`. This project deliberately reuses those scripts rather than re-implementing the PDF-to-EPUB pipeline.
+The conversion workflow is powered by Eric Dodemont’s [pdf2epubEX](https://github.com/dodeeric/pdf2epubEX) script and the `pdf2htmlEX` toolchain. The script has been vendored (MIT license) and lightly patched to better support non-interactive execution in this project.

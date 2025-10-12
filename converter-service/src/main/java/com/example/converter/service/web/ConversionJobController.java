@@ -2,10 +2,11 @@ package com.example.converter.service.web;
 
 import com.example.converter.core.PdfConversionOptions;
 import com.example.converter.service.config.ConverterProperties;
-import com.example.converter.service.job.ConversionJob;
 import com.example.converter.service.job.ConversionJobRequest;
 import com.example.converter.service.job.ConversionJobService;
+import com.example.converter.service.job.ConversionJobView;
 import com.example.converter.service.job.ConversionTaskDefinition;
+import com.example.converter.service.job.ConversionTaskView;
 import jakarta.validation.Valid;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -17,7 +18,6 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
-import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.List;
 import java.util.UUID;
@@ -46,16 +46,16 @@ public class ConversionJobController {
                         fileDto.getOutputFileName() == null ? java.util.Optional.empty() : java.util.Optional.of(fileDto.getOutputFileName()))).
                 toList();
 
-        ConversionJobRequest jobRequest = new ConversionJobRequest(tasks, options);
-        ConversionJob job = jobService.submit(jobRequest);
-        log.info("Submitted job {} with {} task(s)", job.getId(), tasks.size());
-        return ResponseEntity.accepted().body(toDto(job));
+    ConversionJobRequest jobRequest = new ConversionJobRequest(tasks, options);
+    ConversionJobView job = jobService.submit(jobRequest);
+    log.info("Submitted job {} with {} task(s)", job.id(), tasks.size());
+    return ResponseEntity.accepted().body(toDto(job));
     }
 
     @GetMapping("/{jobId}")
     public ResponseEntity<ConversionJobResponseDto> getJob(@PathVariable UUID jobId) {
-        return jobService.find(jobId)
-                .map(job -> ResponseEntity.ok(toDto(job)))
+    return jobService.find(jobId)
+        .map(job -> ResponseEntity.ok(toDto(job)))
                 .orElseGet(() -> ResponseEntity.notFound().build());
     }
 
@@ -108,16 +108,34 @@ public class ConversionJobController {
         return builder.build();
     }
 
-    private ConversionJobResponseDto toDto(ConversionJob job) {
+    private ConversionJobResponseDto toDto(ConversionJobView job) {
         ConversionJobResponseDto dto = new ConversionJobResponseDto();
-        dto.setId(job.getId());
-        dto.setStatus(job.getStatus());
-        dto.setCreatedAt(job.getCreatedAt());
-        dto.setStartedAt(job.getStartedAt());
-        dto.setFinishedAt(job.getFinishedAt());
-        dto.setError(job.getError());
-        dto.setLogs(job.getLogs());
-        dto.setOutputs(job.getOutputs().stream().map(Path::toString).toList());
+        dto.setId(job.id());
+        dto.setStatus(job.status());
+        dto.setCreatedAt(job.createdAt());
+        dto.setStartedAt(job.startedAt());
+        dto.setFinishedAt(job.finishedAt());
+        dto.setError(job.error());
+        dto.setLogs(job.logs());
+        dto.setOutputs(job.outputs());
+        dto.setProgress(job.progress());
+        dto.setTotalTasks(job.totalTasks());
+        dto.setCompletedTasks(job.completedTasks());
+        dto.setTasks(job.tasks().stream().map(this::toTaskDto).toList());
+        return dto;
+    }
+
+    private ConversionTaskResponseDto toTaskDto(ConversionTaskView task) {
+        ConversionTaskResponseDto dto = new ConversionTaskResponseDto();
+        dto.setId(task.id());
+        dto.setPdfPath(task.pdfPath());
+        dto.setOutputDirectory(task.outputDirectory());
+        dto.setOutputFileName(task.outputFileName());
+        dto.setProducedFile(task.producedFile());
+        dto.setStatus(task.status());
+        dto.setStartedAt(task.startedAt());
+        dto.setFinishedAt(task.finishedAt());
+        dto.setError(task.error());
         return dto;
     }
 }

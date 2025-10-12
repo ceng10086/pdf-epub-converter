@@ -31,7 +31,7 @@ public class PdfToEpubCommand implements Callable<Integer> {
     @CommandLine.Option(names = "--mode", defaultValue = "DOCKER", description = "Execution mode: ${COMPLETION-CANDIDATES}")
     private ExecutionMode executionMode;
 
-    @CommandLine.Option(names = "--docker-image", defaultValue = "dodeeric/pdf2epubex:latest", description = "Docker image used in DOCKER mode")
+    @CommandLine.Option(names = "--docker-image", defaultValue = "pdf-epub-converter/pdf2epub:local", description = "Docker image used in DOCKER mode")
     private String dockerImage;
 
     @CommandLine.Option(names = "--docker-extra-arg", description = "Additional docker run argument", split = ",")

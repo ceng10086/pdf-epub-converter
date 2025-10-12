@@ -51,7 +51,7 @@ public final class Pdf2EpubExSettings {
 
     public static final class Builder {
         private ExecutionMode executionMode = ExecutionMode.DOCKER;
-        private String dockerImage = "dodeeric/pdf2epubex:latest";
+    private String dockerImage = "pdf-epub-converter/pdf2epub:local";
         private final List<String> dockerExtraArgs = new ArrayList<>();
         private Path localExecutable;
     private boolean respondToReflowPrompt;

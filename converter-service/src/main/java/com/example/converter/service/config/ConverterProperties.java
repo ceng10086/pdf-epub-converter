@@ -15,6 +15,7 @@ public class ConverterProperties {
 
     private final Pdf2Epub pdf2epub = new Pdf2Epub();
     private final Defaults defaults = new Defaults();
+    private final Worker worker = new Worker();
 
     public Pdf2Epub getPdf2epub() {
         return pdf2epub;
@@ -24,9 +25,13 @@ public class ConverterProperties {
         return defaults;
     }
 
+    public Worker getWorker() {
+        return worker;
+    }
+
     public static class Pdf2Epub {
         private ExecutionMode executionMode = ExecutionMode.DOCKER;
-        private String dockerImage = "dodeeric/pdf2epubex:latest";
+    private String dockerImage = "pdf-epub-converter/pdf2epub:local";
         private List<String> dockerExtraArgs = new ArrayList<>();
         private Path localExecutable;
         private boolean respondToReflowPrompt;
@@ -162,6 +167,27 @@ public class ConverterProperties {
 
         public void setSubject(String subject) {
             this.subject = subject;
+        }
+    }
+
+    public static class Worker {
+        private int maxConcurrent = Math.max(2, Runtime.getRuntime().availableProcessors() / 2);
+        private long pollIntervalMillis = 2000L;
+
+        public int getMaxConcurrent() {
+            return maxConcurrent;
+        }
+
+        public void setMaxConcurrent(int maxConcurrent) {
+            this.maxConcurrent = maxConcurrent;
+        }
+
+        public long getPollIntervalMillis() {
+            return pollIntervalMillis;
+        }
+
+        public void setPollIntervalMillis(long pollIntervalMillis) {
+            this.pollIntervalMillis = pollIntervalMillis;
         }
     }
 }

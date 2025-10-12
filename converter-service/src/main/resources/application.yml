@@ -4,18 +4,34 @@ server:
 converter:
   pdf2epub:
     execution-mode: DOCKER
-    docker-image: dodeeric/pdf2epubex:latest
+    docker-image: pdf-epub-converter/pdf2epub:local
     docker-extra-args: []
     respond-to-reflow-prompt: false
   defaults:
     image-format: JPG
     dpi: 150
     show-pdf-info: false
+  worker:
+    max-concurrent: 2
+    poll-interval-millis: 2000
 
 logging:
   level:
     root: INFO
     com.example.converter: INFO
+
+spring:
+  datasource:
+    url: ${CONVERTER_DB_URL:jdbc:h2:mem:converter;MODE=MySQL;DATABASE_TO_UPPER=false;DB_CLOSE_DELAY=-1}
+    username: ${CONVERTER_DB_USERNAME:sa}
+    password: ${CONVERTER_DB_PASSWORD:}
+    driver-class-name: ${CONVERTER_DB_DRIVER:org.h2.Driver}
+  jpa:
+    hibernate:
+      ddl-auto: update
+    properties:
+      hibernate:
+        dialect: org.hibernate.dialect.MySQLDialect
 
 management:
   endpoints:

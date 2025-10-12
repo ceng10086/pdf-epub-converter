@@ -16,6 +16,10 @@ public class ConversionJobResponseDto {
     private String error;
     private List<String> logs;
     private List<String> outputs;
+    private double progress;
+    private int totalTasks;
+    private int completedTasks;
+    private List<ConversionTaskResponseDto> tasks;
 
     public UUID getId() {
         return id;
@@ -79,5 +83,37 @@ public class ConversionJobResponseDto {
 
     public void setOutputs(List<String> outputs) {
         this.outputs = outputs;
+    }
+
+    public double getProgress() {
+        return progress;
+    }
+
+    public void setProgress(double progress) {
+        this.progress = progress;
+    }
+
+    public int getTotalTasks() {
+        return totalTasks;
+    }
+
+    public void setTotalTasks(int totalTasks) {
+        this.totalTasks = totalTasks;
+    }
+
+    public int getCompletedTasks() {
+        return completedTasks;
+    }
+
+    public void setCompletedTasks(int completedTasks) {
+        this.completedTasks = completedTasks;
+    }
+
+    public List<ConversionTaskResponseDto> getTasks() {
+        return tasks;
+    }
+
+    public void setTasks(List<ConversionTaskResponseDto> tasks) {
+        this.tasks = tasks;
     }
 }
